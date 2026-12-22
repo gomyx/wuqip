@@ -1,92 +1,72 @@
-# wuqip
+# cotor
 
-wuqip is a TypeScript utility that inspects YAML documents for tag strip issues and returns a precise exit code.
+cotor is a sweeper for scratch space, deleting abandoned items only after checking how old they are, who owns them and whether anything has them open.
 
-wuqip - tag strip for YAML documents, in TypeScript
+## Why not find and delete
 
-## More docs
+People typically paste a recursive deletion command into cron. That can kill live sockets, wipe an unintended folder when a variable is empty and destroy output of a job still in progress. This tool takes more care.
 
-- [Usage](./USAGE.md)
-- [Design](./DESIGN.md)
-
-## Motivation
-
-Background. Tabs are not allowed for indentation, only spaces. On top of that, YAML 1.1 and 1.2 disagree on octal literals and boolean spellings.
-
-## Running it
+## Usage
 
 ```sh
-npx wuqip sample.yaml
+cotor /var/scratch --older 10d
+cotor --apply --config janitor.toml
 ```
 
-From code:
+Dry run is the default.
 
-```ts
-import { run } from "./index";
+## Protections
 
-process.exitCode = run(["--format ndjson", "sample.yaml"]);
-```
+- Anything currently held open survives.
+- Special files are left alone.
+- Links are unlinked without touching their targets.
+- Traversal stays on one filesystem.
+- A short list of paths such as the root and home directories is refused outright.
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+## Deciding age
 
-## What it catches
+Many mounts do not update atime. cotor uses the newest of modification and change times, and treats a directory as young if anything inside it is young. Unpacked files carry ancient mtimes, so ctime is what shows they are recent.
 
-- Merge keys (<<) are a 1.1 extension that some 1.2 parsers drop.
-- The Norway problem: unquoted NO, off and y become booleans under YAML 1.1.
-- A document can hold several streams separated by ---.
-- Anchors and aliases can expand exponentially (the billion laughs pattern).
+## Races
 
-## Getting it
+In a shared directory another user can swap a folder for a link between the check and the removal. Using descriptor relative calls with no-follow semantics closes that window.
 
-```sh
-npm install github:gomyx/wuqip
-```
+## Quarantine
 
-Single file, standard library only. Works on Node 20 or newer.
+Items can be parked for a while before permanent removal. `cotor restore` brings something back. It does not free space immediately.
 
-## Flags
+## Configuration
 
-| Option | Effect |
-|---|---|
-| `--limit N` | inspect at most N documents |
-| `--fail-fast` | stop at the first finding |
-| `--format ndjson` | one JSON object per finding |
-| `-` | read from stdin |
+Rules may be set per subdirectory, with patterns to always keep. Ordering decides, and you can ask why an item was judged.
 
-## Known gaps
+## Reporting
 
-Malformed documents are flagged, not repaired.
+The summary gives counts and bytes reclaimed, and lists what was skipped and why. A file that is skipped as open for many runs in a row is highlighted, since it often belongs to a stuck process.
 
-## Helping out
+## Exit status
 
-Bug reports with a tiny reproducing document get fixed first.
+Zero is fine, one means partial failure, two means the target was rejected.
 
-## Notes on YAML documents
+## Installing
 
-Tabs are not allowed for indentation, only spaces. YAML 1.1 and 1.2 disagree on octal literals and boolean spellings. Merge keys (<<) are a 1.1 extension that some 1.2 parsers drop. The Norway problem: unquoted NO, off and y become booleans under YAML 1.1. A document can hold several streams separated by ---. Anchors and aliases can expand exponentially (the billion laughs pattern).
+One script and Python 3.9, scheduled by whatever you already use.
 
-## Sample output
+## Folders with nothing in them
 
-```
-wuqip [repair] document #1: tabs are not allowed for indentation, only spaces
-wuqip [note] document #2: YAML 1.1 and 1.2 disagree on octal literals and boolean spel
-wuqip [repair] document #3: merge keys (<<) are a 1.1 extension that some 1.2 parsers dr
-wuqip [pass] document #4: the Norway problem: unquoted NO, off and y become booleans u
-wuqip [repair] document #5: a document can hold several streams separated by ---
-wuqip [note] document #6: anchors and aliases can expand exponentially (the billion la
-wuqip [repair] document #7: tabs are not allowed for indentation, only spaces
-wuqip [pass] document #8: YAML 1.1 and 1.2 disagree on octal literals and boolean spel
-wuqip [pass] document #9: merge keys (<<) are a 1.1 extension that some 1.2 parsers dr
-```
+Freshly made empty folders survive, protecting processes that are about to write into them. You may preserve the whole tree.
 
-## Tests
+## Logging
 
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
+Each deletion is recorded with details and the deciding policy. Retain the log well past the data, as it settles later questions about missing items.
 
-## Choices made
+## Rehearsal
 
-Findings go to stdout, diagnostics to stderr. Flags only, no config file. Ambiguity is reported, never guessed.
+Rehearse on dummy data with a simulated date before trusting a policy. No real deletion is needed to see what a month would do.
 
-## History
+## Network storage
 
-- v0.1.0: initial tagged release.
+Remote clients' handles are invisible locally. Use a longer age there and prefer quarantine.
+
+## Reclaiming to a target
+
+Delete just enough, oldest first, to reach a free space target. Newer data stays unless it is truly needed.
